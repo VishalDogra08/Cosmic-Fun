@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Cosmic Theme Switcher</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    html, body { height: 100%; margin: 0; background:#000; overflow: hidden; }
+    #hud {
+      position: fixed; left: 14px; top: 12px; z-index: 10;
+      font: 600 14px/1.2 system-ui, -apple-system, Segoe UI, Roboto, Arial;
+      color: #e6f3ff; letter-spacing: .3px; padding: 8px 10px;
+      background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.08);
+      border-radius: 10px; backdrop-filter: blur(4px)
+    }
+    #hud small { display:block; opacity:.7; font-weight:500 }
+    canvas { display:block }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div id="title">Nebula Clouds</div>
+    <small>Press <kbd>Space</kbd> to switch</small>
+  </div>
+
+  <script type="module">
+  import * as THREE from "https://unpkg.com/three@0.157.0/build/three.module.js";
+
+  // --------- Helpers
+  const rand = (min, max) => Math.random() * (max - min) + min;
+  const TAU = Math.PI * 2;
+
+  function disposeGroup(g) {
+    g.traverse(obj => {
+      if (obj.geometry) obj.geometry.dispose?.();
+      if (obj.material) {
+        // materials can be arrays
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach(m => m.dispose?.());
+      }
+      if (obj.texture) obj.texture.dispose?.();
+    });
+  }
+
+  // --------- Core Three.js setup
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.2;
+  document.body.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x000000);
+
+  const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.1, 2000);
+  camera.position.set(0, 0, 60);
+
+  const clock = new THREE.Clock();
+  let current = null;     // current mode object
+  let modeIndex = 0;
+
+  const titleEl = document.getElementById('title');
+
+  // --------- Modes (5)
+  const Modes = [
+    NebulaClouds,
+    MilkyWayDisk,
+    BlackHoleAccretion,
+    MeteorShowers,
+    SupernovaExplosion
+  ];
+
+  // ---- Mode 1: Nebula Clouds (foggy, glowing particles)
+  function NebulaClouds() {
+    const group = new THREE.Group();
+    scene.fog = new THREE.FogExp2(0x000010, 0.015);
+    const ambient = new THREE.AmbientLight(0x88bbff, 0.6);
+    group.add(ambient);
+
+    // Three overlapping colored "clouds" using Points
+    const clouds = [];
+    const count = 6000;
+    const geo = new THREE.BufferGeometry();
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+
+    for (let i=0;i<count;i++) {
+      // sample from a sphere with denser center
+      const r = Math.pow(Math.random(), 1.6) * 26;
+      const t = Math.random() * TAU, p = Math.acos(rand(-1,1));
+      const x = r * Math.sin(p) * Math.cos(t);
+      const y = r * Math.sin(p) * Math.sin(t);
+      const z = r * Math.cos(p);
+      positions.set([x,y,z], i*3);
+
+      // soft color gradient: teal→violet→orange
+      const u = Math.random();
+      const c = new THREE.Color().setHSL(0.62*(1-u)+0.08*u, 0.65, 0.55 + 0.25*(Math.random()-0.5));
+      colors.set([c.r, c.g, c.b], i*3);
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const mat = new THREE.PointsMaterial({
+      size: 0.9, sizeAttenuation: true, depthWrite: false,
+      vertexColors: true, transparent: true, opacity: 0.9,
+      blending: THREE.AdditiveBlending
+    });
+    const points = new THREE.Points(geo, mat);
+    group.add(points);
+
+    // Starfield background (dim)
+    group.add(makeStarField(2500, 400, 0.25));
+
+    function update(dt) {
+      points.rotation.y += dt * 0.03;
+      points.rotation.x += dt * 0.01;
+      // subtle breathing
+      const s = 1 + Math.sin(clock.elapsedTime*0.3)*0.02;
+      points.scale.setScalar(s);
+    }
+    function dispose() { disposeGroup(group); scene.fog = null; }
+    function cameraSetup(cam){ cam.position.set(0, 0, 60); }
+    return { name:"Nebula Clouds", group, update, dispose, cameraSetup };
+  }
+
+  // ---- Mode 2: Milky Way Disk (spiral galaxy)
+  function MilkyWayDisk() {
+    const group = new THREE.Group();
+    const coreLight = new THREE.PointLight(0xffffff, 2.5, 1000);
+    group.add(coreLight);
+
+    const stars = new THREE.Group(); group.add(stars);
+
+    const arms = 2, armSpread = 0.4, starCount = 7000, radius = 70;
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(starCount*3);
+    const col = new Float32Array(starCount*3);
+
+    for (let i=0;i<starCount;i++){
+      const arm = i % arms;
+      const r = Math.pow(Math.random(), 0.65) * radius;
+      const angle = (r*0.22) + (arm * (TAU/arms)) + rand(-armSpread, armSpread);
+      const x = Math.cos(angle)*r + rand(-0.6,0.6);
+      const y = rand(-0.3,0.3);
+      const z = Math.sin(angle)*r + rand(-0.6,0.6);
+      pos.set([x,y,z], i*3);
+
+      const h = THREE.MathUtils.lerp(0.58, 0.1, r/radius);
+      const color = new THREE.Color().setHSL(h, 0.6, THREE.MathUtils.lerp(0.9, 0.35, r/radius));
+      col.set([color.r,color.g,color.b], i*3);
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos,3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col,3));
+    const mat = new THREE.PointsMaterial({ size: 0.6, sizeAttenuation: true, vertexColors: true, depthWrite:false, blending:THREE.AdditiveBlending });
+    const galaxy = new THREE.Points(geo, mat);
+    group.add(galaxy);
+
+    // bright core
+    const coreGeo = new THREE.SphereGeometry(2.8, 32, 32);
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    group.add(core);
+
+    // halo
+    const haloGeo = new THREE.SphereGeometry(10, 32, 32);
+    const haloMat = new THREE.MeshBasicMaterial({ color:0x88ccff, transparent:true, opacity:0.08, blending:THREE.AdditiveBlending });
+    const halo = new THREE.Mesh(haloGeo, haloMat);
+    group.add(halo);
+
+    function update(dt){
+      galaxy.rotation.y += dt*0.06;
+      halo.rotation.y += dt*0.03;
+      coreLight.intensity = 2 + Math.sin(clock.elapsedTime*2)*0.4;
+    }
+    function dispose(){ disposeGroup(group); }
+    function cameraSetup(cam){ cam.position.set(0, 10, 95); cam.lookAt(0,0,0); }
+    return { name:"Milky Way Disk", group, update, dispose, cameraSetup };
+  }
+
+  // ---- Mode 3: Black Hole Accretion Disk
+  function BlackHoleAccretion() {
+    const group = new THREE.Group();
+
+    // central black sphere (the "shadow")
+    const bh = new THREE.Mesh(
+      new THREE.SphereGeometry(6, 64, 64),
+      new THREE.MeshPhongMaterial({ color: 0x000000 })
+    );
+    group.add(bh);
+
+    // photon ring (bright torus)
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(10.2, 0.35, 24, 200),
+      new THREE.MeshBasicMaterial({ color: 0xffd18a, transparent:true, opacity:0.9, blending:THREE.AdditiveBlending })
+    );
+    ring.rotation.x = Math.PI/2;
+    group.add(ring);
+
+    // accretion particles (flattened disk slowly spiraling inward)
+    const count = 5000, geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(count*3);
+    const vel = new Float32Array(count*2); // angleSpeed, radiusDecay
+    const col = new Float32Array(count*3);
+
+    for (let i=0;i<count;i++){
+      const r = rand(12, 70);
+      const a = rand(0, TAU);
+      const x = Math.cos(a)*r, y = rand(-0.7,0.7), z = Math.sin(a)*r;
+      pos.set([x,y,z], i*3);
+      vel[i*2+0] = rand(0.2, 1.2); // angular speed
+      vel[i*2+1] = rand(0.002, 0.01); // radius decay
+      const c = new THREE.Color().setHSL(THREE.MathUtils.mapLinear(r,12,70, 0.08, 0.02), 0.9, THREE.MathUtils.mapLinear(r,12,70, 0.7, 0.3));
+      col.set([c.r,c.g,c.b], i*3);
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos,3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col,3));
+    const mat = new THREE.PointsMaterial({ size: 0.7, sizeAttenuation:true, vertexColors:true, depthWrite:false, blending:THREE.AdditiveBlending });
+    const disk = new THREE.Points(geo, mat);
+    group.add(disk);
+
+    // lights to give warm glow
+    group.add(new THREE.AmbientLight(0xffb066, 0.2));
+    const warm = new THREE.PointLight(0xffa040, 2.5, 200); warm.position.set(0, 15, 25); group.add(warm);
+
+    function update(dt){
+      const P = disk.geometry.attributes.position.array;
+      for (let i=0;i<count;i++){
+        const ix = i*3, angV = vel[i*2], dec = vel[i*2+1];
+        const x = P[ix], y = P[ix+1], z = P[ix+2];
+        const r = Math.max(8.2, Math.hypot(x, z) - dec*20); // nudge inward
+        const ang = Math.atan2(z, x) + angV*dt;
+        P[ix]   = Math.cos(ang)*r;
+        P[ix+2] = Math.sin(ang)*r;
+        P[ix+1] = y * (1 - dt*0.03); // flatten over time
+      }
+      disk.geometry.attributes.position.needsUpdate = true;
+      ring.rotation.z += dt*0.35;
+    }
+    function dispose(){ disposeGroup(group); }
+    function cameraSetup(cam){ cam.position.set(0, 10, 120); cam.lookAt(0,0,0); }
+    return { name:"Black Hole Accretion Disk", group, update, dispose, cameraSetup };
+  }
+
+  // ---- Mode 4: Meteor Showers (shooting stars toward camera)
+  function MeteorShowers() {
+    const group = new THREE.Group();
+    const streakCount = 900;
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(streakCount*3);
+    const vel = new Float32Array(streakCount*3);
+
+    const spread = 220, speedBase = 45;
+
+    for (let i=0;i<streakCount;i++){
+      pos[i*3+0] = rand(-spread, spread);
+      pos[i*3+1] = rand(-spread*0.6, spread*0.6);
+      pos[i*3+2] = rand(-600, -60); // start far
+      vel[i*3+0] = 0; vel[i*3+1] = 0; vel[i*3+2] = rand(speedBase*0.8, speedBase*1.6);
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos,3));
+    const mat = new THREE.PointsMaterial({ size: 1.1, sizeAttenuation:true, color:0xffffff, depthWrite:false, blending:THREE.AdditiveBlending });
+    const points = new THREE.Points(geo, mat);
+    group.add(points);
+
+    // faint background
+    group.add(makeStarField(1500, 600, 0.18));
+
+    function reset(i){
+      pos[i*3+0] = rand(-spread, spread);
+      pos[i*3+1] = rand(-spread*0.6, spread*0.6);
+      pos[i*3+2] = rand(-700, -200);
+      vel[i*3+2] = rand(speedBase*0.8, speedBase*1.8);
+    }
+
+    function update(dt){
+      for (let i=0;i<streakCount;i++){
+        pos[i*3+2] += vel[i*3+2] * dt;
+        if (pos[i*3+2] > 60) reset(i);
+      }
+      points.geometry.attributes.position.needsUpdate = true;
+      // camera subtle drift
+      camera.position.x = Math.sin(clock.elapsedTime*0.3)*8;
+      camera.position.y = Math.cos(clock.elapsedTime*0.2)*4;
+      camera.lookAt(0,0,0);
+    }
+    function dispose(){ disposeGroup(group); }
+    function cameraSetup(cam){ cam.position.set(0, 0, 40); }
+    return { name:"Meteor Showers", group, update, dispose, cameraSetup };
+  }
+
+  // ---- Mode 5: Supernova Explosion (expanding shockwave + particles)
+  function SupernovaExplosion() {
+    const group = new THREE.Group();
+
+    const ambient = new THREE.AmbientLight(0xffffff, 0.15); group.add(ambient);
+    const flareLight = new THREE.PointLight(0xfff2cc, 0, 800); group.add(flareLight);
+
+    // core star
+    const star = new THREE.Mesh(new THREE.SphereGeometry(2, 32, 32), new THREE.MeshBasicMaterial({ color:0xffffff }));
+    group.add(star);
+
+    // shockwave shell (expanding, fading)
+    const shell = new THREE.Mesh(
+      new THREE.SphereGeometry(5, 48, 48),
+      new THREE.MeshBasicMaterial({ color:0xffcc88, transparent:true, opacity:0.8, wireframe:false, blending:THREE.AdditiveBlending })
+    );
+    group.add(shell);
+
+    // ejecta particles
+    const count = 4000, geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(count*3);
+    const dir = new Float32Array(count*3);
+    const col = new Float32Array(count*3);
+    for (let i=0;i<count;i++){
+      pos.set([0,0,0], i*3);
+      // random direction on unit sphere
+      const u = Math.random(), v = Math.random();
+      const theta = 2*Math.PI*u, phi = Math.acos(2*v-1);
+      const x = Math.sin(phi)*Math.cos(theta);
+      const y = Math.sin(phi)*Math.sin(theta);
+      const z = Math.cos(phi);
+      dir.set([x,y,z], i*3);
+      const c = new THREE.Color().setHSL(rand(0.06, 0.12), 0.9, rand(0.5, 0.8));
+      col.set([c.r,c.g,c.b], i*3);
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos,3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col,3));
+    const mat = new THREE.PointsMaterial({ size:1.2, sizeAttenuation:true, vertexColors:true, depthWrite:false, blending:THREE.AdditiveBlending, transparent:true, opacity:1 });
+    const ejecta = new THREE.Points(geo, mat);
+    group.add(ejecta);
+
+    let t = 0; // seconds since start
+
+    function update(dt){
+      t += dt;
+
+      // Stage 1: pre-flash pulsation
+      if (t < 1.0){
+        const s = 1 + Math.sin(t*10)*0.2;
+        star.scale.setScalar(s);
+        flareLight.intensity = 0.5 + Math.sin(t*8)*0.5;
+      }
+      // Stage 2: flash + shockwave expand
+      else {
+        const shockR = Math.min(300, (t-1)*45 + 5);
+        shell.scale.setScalar(shockR/5);
+        shell.material.opacity = THREE.MathUtils.clamp(1.5 - (t-1)*0.7, 0, 0.9);
+        flareLight.intensity = THREE.MathUtils.clamp(8 - (t-1)*1.5, 0, 8);
+
+        // move particles outward and slightly fade
+        const P = ejecta.geometry.attributes.position.array;
+        for (let i=0;i<count;i++){
+          P[i*3+0] = dir[i*3+0] * (t-1)*rand(25,50);
+          P[i*3+1] = dir[i*3+1] * (t-1)*rand(25,50);
+          P[i*3+2] = dir[i*3+2] * (t-1)*rand(25,50);
+        }
+        ejecta.geometry.attributes.position.needsUpdate = true;
+        mat.opacity = THREE.MathUtils.clamp(1.2 - (t-1)*0.25, 0, 1);
+        star.material.opacity = THREE.MathUtils.clamp(1.0 - (t-1)*0.8, 0, 1);
+        star.material.transparent = true;
+      }
+      group.rotation.y += dt*0.05;
+    }
+    function dispose(){ disposeGroup(group); }
+    function cameraSetup(cam){ cam.position.set(0, 0, 120); cam.lookAt(0,0,0); }
+    return { name:"Supernova Explosion", group, update, dispose, cameraSetup };
+  }
+
+  // ---- Utility: Star field background
+  function makeStarField(count=2000, radius=500, opacity=0.3){
+    const g = new THREE.BufferGeometry();
+    const p = new Float32Array(count*3);
+    for (let i=0;i<count;i++){
+      const r = Math.cbrt(Math.random()) * radius; // uniform in sphere
+      const u = Math.random(), v = Math.random();
+      const theta = 2*Math.PI*u, phi = Math.acos(2*v-1);
+      p.set([r*Math.sin(phi)*Math.cos(theta), r*Math.sin(phi)*Math.sin(theta), r*Math.cos(phi)], i*3);
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(p,3));
+    const m = new THREE.PointsMaterial({ size: 0.8, sizeAttenuation:true, color:0xffffff, transparent:true, opacity, depthWrite:false });
+    return new THREE.Points(g, m);
+  }
+
+  // --------- Scene Manager
+  function loadMode(index){
+    // dispose old
+    if (current){
+      scene.remove(current.group);
+      current.dispose?.();
+    }
+    const ctor = Modes[index % Modes.length];
+    current = ctor();
+    titleEl.textContent = current.name;
+    // reset camera per mode
+    current.cameraSetup?.(camera);
+    // scene background tweaks per mode
+    scene.background = new THREE.Color(0x000000);
+    scene.add(current.group);
+  }
+
+  // initial load
+  loadMode(modeIndex);
+
+  // spacebar to switch
+  window.addEventListener('keydown', (e)=>{
+    if (e.code === 'Space') {
+      e.preventDefault();
+      modeIndex = (modeIndex + 1) % Modes.length;
+      loadMode(modeIndex);
+    }
+  });
+
+  // resize
+  window.addEventListener('resize', ()=>{
+    camera.aspect = innerWidth/innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+
+  // animate
+  function animate(){
+    const dt = Math.min(0.05, clock.getDelta());
+    current?.update?.(dt);
+    renderer.render(scene, camera);
+    requestAnimationFrame(animate);
+  }
+  animate();
+
+  </script>
+</body>
+</html>
